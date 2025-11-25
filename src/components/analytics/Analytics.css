@@ -1,0 +1,59 @@
+
+
+/* Chart containers */
+.chart-container {
+    height: 300px;
+    width: 100%;
+    position: relative;
+  }
+  
+  /* Summary section cards (already mostly styled globally) */
+  .summary-card {
+    background-color: var(--card-bg);
+    border-radius: 1rem;
+    box-shadow: var(--card-shadow);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+  
+  .summary-card:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--card-shadow-hover);
+  }
+  
+  /* Table styling overrides (reuses global .table) */
+  .table-container {
+    background-color: var(--card-bg);
+    border-radius: 0.75rem;
+    overflow: hidden;
+  }
+  
+  .table tbody tr:hover {
+    background-color: rgba(0, 0, 0, 0.03);
+  }
+  
+  /* Empty state */
+  .empty-state {
+    text-align: center;
+    padding: 2.5rem;
+    color: var(--secondary-color);
+  }
+  
+  .empty-state-icon {
+    width: 3rem;
+    height: 3rem;
+    margin: 0 auto 1rem;
+    opacity: 0.6;
+  }
+  
+  /* Dropdowns and buttons alignment */
+  .flex.space-x-4 {
+    align-items: center;
+  }
+  
+  /* Make charts responsive inside grid */
+  @media (max-width: 768px) {
+    .chart-container {
+      height: 250px;
+    }
+  }
+  
