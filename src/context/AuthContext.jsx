@@ -1,11 +1,12 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect } from "react";
+import api from "../api/api"; // axios client
 
 const AuthContext = createContext(undefined);
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
 };
@@ -13,78 +14,85 @@ export const useAuth = () => {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
 
+  // Auto-login from localStorage (JWT)
   useEffect(() => {
-    const savedUser = localStorage.getItem('finance-tracker-user');
+    const savedUser = localStorage.getItem("finance_user");
     if (savedUser) {
       setUser(JSON.parse(savedUser));
     }
   }, []);
 
+  // LOGIN (REAL BACKEND)
   const login = async (email, password) => {
-    // Mock authentication - in real app, this would be an API call
-    const users = JSON.parse(localStorage.getItem('finance-tracker-users') || '[]');
-    const foundUser = users.find((u) => 
-      u.email === email && u.password === password
-    );
+    try {
+      // fetch("http://127.0.0.1:8000/api/auth/login", {
+    //   method: "POST",
+    //   headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    //   body: new URLSearchParams({
+    //     username: email,
+    //     password: password
+    //   })
+    // });
+    
+      // const res = await api.post("/auth/token", {
+      //   username: email,
+      //   password: password,
+      // });
+      const res = await api.post("/auth/login", {
+        username: email,
+        password: password,
+      });
 
-    if (foundUser) {
-      const { password: _, ...userWithoutPassword } = foundUser;
-      setUser(userWithoutPassword);
-      localStorage.setItem('finance-tracker-user', JSON.stringify(userWithoutPassword));
+      // const { access_token, user: userData } = res.data;
+
+      // // Save token + user info
+      // localStorage.setItem("finance_token", access_token);
+      // localStorage.setItem("finance_user", JSON.stringify(userData));
+
+      setUser(userData);
       return true;
+    } catch (err) {
+      console.error("Login failed:", err);
+      return false;
     }
-    return false;
   };
 
-  const signup = async (email, password, name, role) => {
-    const users = JSON.parse(localStorage.getItem('finance-tracker-users') || '[]');
-    
-    if (users.find((u) => u.email === email)) {
-      return false; // User already exists
+  // SIGNUP (REAL BACKEND)
+  const signup = async (email, password, username) => {
+    console.log(email,password,username)
+    try {
+      const res = await api.post("/auth/register", {
+        email,
+        password,
+        username,   // ✅ matches schema
+      });
+  
+      return await login(username, password);
+    } catch (err) {
+      console.error("Signup error:", err);
+      return false;
     }
-
-    const newUser = {
-      id: Date.now().toString(),
-      email,
-      password,
-      name,
-      role,
-      companyName: '',
-      companyLogo: ''
-    };
-
-    const { password: _, ...userWithoutPassword } = newUser;
-    users.push(newUser);
-    localStorage.setItem('finance-tracker-users', JSON.stringify(users));
-    
-    setUser(userWithoutPassword);
-    localStorage.setItem('finance-tracker-user', JSON.stringify(userWithoutPassword));
-    return true;
   };
+  
 
+  // LOGOUT
   const logout = () => {
+    localStorage.removeItem("finance_token");
+    localStorage.removeItem("finance_user");
     setUser(null);
-    localStorage.removeItem('finance-tracker-user');
   };
 
+  // UPDATE USER (profile / settings)
   const updateUser = (userData) => {
-    if (user) {
-      const updatedUser = { ...user, ...userData };
-      setUser(updatedUser);
-      localStorage.setItem('finance-tracker-user', JSON.stringify(updatedUser));
-      
-      // Update in users array
-      const users = JSON.parse(localStorage.getItem('finance-tracker-users') || '[]');
-      const userIndex = users.findIndex((u) => u.id === user.id);
-      if (userIndex !== -1) {
-        users[userIndex] = { ...users[userIndex], ...userData };
-        localStorage.setItem('finance-tracker-users', JSON.stringify(users));
-      }
-    }
+    const updated = { ...user, ...userData };
+    localStorage.setItem("finance_user", JSON.stringify(updated));
+    setUser(updated);
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, signup, logout, updateUser }}>
+    <AuthContext.Provider
+      value={{ user, login, signup, logout, updateUser }}
+    >
       {children}
     </AuthContext.Provider>
   );

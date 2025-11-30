@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { StorageService } from '../../utils/storage';
 import { formatCurrency } from '../../utils/calculations';
 import { Card, CardHeader, CardContent, CardTitle } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -27,8 +26,9 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import { Line, Bar, Pie } from 'react-chartjs-2';
+import { Line, Pie } from 'react-chartjs-2';
 import { format, startOfMonth, endOfMonth, eachMonthOfInterval, subMonths } from 'date-fns';
+import { getTransactions } from '../../api/transactions'; // backend helper
 
 ChartJS.register(
   CategoryScale,
@@ -42,20 +42,47 @@ ChartJS.register(
   Legend
 );
 
+// local small helper if you still want this formatting
+const formatCurrencyLocal = (amount) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0 }).format(amount || 0);
+
 export const Analytics = ({ onNavigate }) => {
   const { user } = useAuth();
   const [transactions, setTransactions] = useState([]);
   const [timeframe, setTimeframe] = useState('monthly');
   const [selectedPeriod, setSelectedPeriod] = useState('');
 
-  useEffect(() => {
-    if (user) {
-      setTransactions(StorageService.getTransactions(user.id));
+  // load transactions from backend
+  const loadTransactions = async () => {
+    try {
+      const data = await getTransactions();
+      // backend might return transactions where category is nested object or string
+      // normalize minimal fields: date (ISO), type ('sale'|'expense'|'investment'), amount (number), categoryName
+      const normalized = (data || []).map((t) => {
+        const categoryName = typeof t.category === 'string'
+          ? t.category
+          : (t.category?.name ?? t.category_name ?? '');
+        const type = t.type ?? (t.category?.type ?? (t.category_type ?? 'expense'));
+        return {
+          id: t.id,
+          date: (t.date ?? t.created_at ?? t.timestamp) || '',
+          amount: Number(t.amount ?? t.value ?? 0),
+          type,
+          category: categoryName,
+          raw: t
+        };
+      });
+      setTransactions(normalized);
+    } catch (err) {
+      console.error('Failed to fetch transactions for analytics:', err);
     }
+  };
+
+  useEffect(() => {
+    if (user) loadTransactions();
   }, [user]);
 
   useEffect(() => {
-    
     if (timeframe === 'monthly') {
       setSelectedPeriod(format(new Date(), 'yyyy-MM'));
     } else {
@@ -64,19 +91,20 @@ export const Analytics = ({ onNavigate }) => {
     }
   }, [timeframe]);
 
+  // helpers to compute period data
   const getMonthlyData = (monthStr) => {
     const [year, month] = monthStr.split('-').map(Number);
     const monthStart = startOfMonth(new Date(year, month - 1));
     const monthEnd = endOfMonth(new Date(year, month - 1));
 
     const monthTransactions = transactions.filter(t => {
-      const transactionDate = new Date(t.date);
-      return transactionDate >= monthStart && transactionDate <= monthEnd;
+      const d = new Date(t.date);
+      return !isNaN(d) && d >= monthStart && d <= monthEnd;
     });
 
-    const sales = monthTransactions.filter(t => t.type === 'sale').reduce((sum, t) => sum + t.amount, 0);
-    const expenses = monthTransactions.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
-    const investments = monthTransactions.filter(t => t.type === 'investment').reduce((sum, t) => sum + t.amount, 0);
+    const sales = monthTransactions.filter(t => t.type === 'sale').reduce((s, t) => s + t.amount, 0);
+    const expenses = monthTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const investments = monthTransactions.filter(t => t.type === 'investment').reduce((s, t) => s + t.amount, 0);
     const profit = sales - expenses;
 
     return { sales, expenses, investments, profit, transactions: monthTransactions };
@@ -88,58 +116,39 @@ export const Analytics = ({ onNavigate }) => {
     const quarterEnd = new Date(year, quarter * 3, 0);
 
     const quarterTransactions = transactions.filter(t => {
-      const transactionDate = new Date(t.date);
-      return transactionDate >= quarterStart && transactionDate <= quarterEnd;
+      const d = new Date(t.date);
+      return !isNaN(d) && d >= quarterStart && d <= quarterEnd;
     });
 
-    const sales = quarterTransactions.filter(t => t.type === 'sale').reduce((sum, t) => sum + t.amount, 0);
-    const expenses = quarterTransactions.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
-    const investments = quarterTransactions.filter(t => t.type === 'investment').reduce((sum, t) => sum + t.amount, 0);
+    const sales = quarterTransactions.filter(t => t.type === 'sale').reduce((s, t) => s + t.amount, 0);
+    const expenses = quarterTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const investments = quarterTransactions.filter(t => t.type === 'investment').reduce((s, t) => s + t.amount, 0);
     const profit = sales - expenses;
 
     return { sales, expenses, investments, profit, transactions: quarterTransactions };
   };
 
-  const getCurrentData = () => {
-    if (timeframe === 'monthly') {
-      return getMonthlyData(selectedPeriod);
-    } else {
-      return getQuarterlyData(selectedPeriod);
-    }
-  };
+  const getCurrentData = () => (timeframe === 'monthly' ? getMonthlyData(selectedPeriod) : getQuarterlyData(selectedPeriod));
 
   const generateTrendData = () => {
-    const months = eachMonthOfInterval({
-      start: subMonths(new Date(), 5),
-      end: new Date()
-    });
-
+    const months = eachMonthOfInterval({ start: subMonths(new Date(), 5), end: new Date() });
     return months.map(month => {
       const monthStr = format(month, 'yyyy-MM');
-      const data = getMonthlyData(monthStr);
-      return {
-        month: format(month, 'MMM'),
-        sales: data.sales,
-        expenses: data.expenses,
-        profit: data.profit
-      };
+      const d = getMonthlyData(monthStr);
+      return { month: format(month, 'MMM'), sales: d.sales, expenses: d.expenses, profit: d.profit };
     });
   };
 
   const generateCategoryBreakdown = () => {
     const currentData = getCurrentData();
     const categoryTotals = {};
-
     currentData.transactions.forEach(t => {
       if (t.type === 'expense') {
-        categoryTotals[t.category] = (categoryTotals[t.category] || 0) + t.amount;
+        const cat = t.category || 'Uncategorized';
+        categoryTotals[cat] = (categoryTotals[cat] || 0) + t.amount;
       }
     });
-
-    return Object.entries(categoryTotals).map(([category, amount]) => ({
-      category,
-      amount
-    }));
+    return Object.entries(categoryTotals).map(([category, amount]) => ({ category, amount }));
   };
 
   const currentData = getCurrentData();
@@ -196,39 +205,22 @@ export const Analytics = ({ onNavigate }) => {
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
-      legend: {
-        position: 'top',
-      },
+      legend: { position: 'top' },
       tooltip: {
         callbacks: {
           label: (context) => {
-            const value = new Intl.NumberFormat('en-IN', {
-              style: 'currency',
-              currency: 'INR',
-              minimumFractionDigits: 0,
-            }).format(context.parsed.y || context.parsed);
-            return `${context.dataset.label || context.label}: ${value}`;
+            const value = context.parsed.y ?? context.parsed;
+            return `${context.dataset.label || context.label}: ${formatCurrencyLocal(value)}`;
           },
         },
       },
     },
     scales: {
-      x: {
-        grid: {
-          display: false,
-        },
-      },
+      x: { grid: { display: false } },
       y: {
         beginAtZero: true,
         ticks: {
-          callback: (value) => {
-            return new Intl.NumberFormat('en-IN', {
-              style: 'currency',
-              currency: 'INR',
-              minimumFractionDigits: 0,
-              notation: 'compact',
-            }).format(value);
-          },
+          callback: (value) => formatCurrencyLocal(value)
         },
       },
     },
@@ -239,7 +231,7 @@ export const Analytics = ({ onNavigate }) => {
     { value: 'quarterly', label: 'Quarterly View' }
   ];
 
-  const periodOptions = timeframe === 'monthly' ? 
+  const periodOptions = timeframe === 'monthly' ?
     Array.from({ length: 12 }, (_, i) => {
       const date = subMonths(new Date(), i);
       const value = format(date, 'yyyy-MM');
@@ -253,7 +245,7 @@ export const Analytics = ({ onNavigate }) => {
       const targetYear = year - Math.floor(i / 4);
       const adjustedQuarter = targetQuarter <= 0 ? targetQuarter + 4 : targetQuarter;
       const adjustedYear = targetQuarter <= 0 ? targetYear - 1 : targetYear;
-      
+
       return {
         value: `${adjustedYear}-Q${adjustedQuarter}`,
         label: `Q${adjustedQuarter} ${adjustedYear}`
@@ -275,37 +267,36 @@ export const Analytics = ({ onNavigate }) => {
             onChange={(e) => setSelectedPeriod(e.target.value)}
             options={periodOptions}
           />
-          <Button variant="outline">
+          <Button variant="outline" onClick={() => { /* export hook */ }}>
             <Download style={{ width: '1rem', height: '1rem', marginRight: '0.5rem' }} />
             Export
           </Button>
         </div>
       </div>
 
-      
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {[
           {
             title: `${timeframe === 'monthly' ? 'Monthly' : 'Quarterly'} Sales`,
-            value: formatCurrency(currentData.sales),
+            value: formatCurrencyLocal(currentData.sales),
             icon: TrendingUp,
             iconClass: 'green'
           },
           {
             title: `${timeframe === 'monthly' ? 'Monthly' : 'Quarterly'} Expenses`,
-            value: formatCurrency(currentData.expenses),
+            value: formatCurrencyLocal(currentData.expenses),
             icon: TrendingDown,
             iconClass: 'red'
           },
           {
             title: `${timeframe === 'monthly' ? 'Monthly' : 'Quarterly'} Profit`,
-            value: formatCurrency(currentData.profit),
+            value: formatCurrencyLocal(currentData.profit),
             icon: currentData.profit >= 0 ? TrendingUp : TrendingDown,
             iconClass: currentData.profit >= 0 ? 'green' : 'red'
           },
           {
             title: `${timeframe === 'monthly' ? 'Monthly' : 'Quarterly'} Investments`,
-            value: formatCurrency(currentData.investments),
+            value: formatCurrencyLocal(currentData.investments),
             icon: DollarSign,
             iconClass: 'blue'
           }
@@ -329,9 +320,7 @@ export const Analytics = ({ onNavigate }) => {
         })}
       </div>
 
-      
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-     
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center">
@@ -340,13 +329,12 @@ export const Analytics = ({ onNavigate }) => {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="chart-container">
+            <div className="chart-container" style={{ height: 320 }}>
               <Line data={lineChartData} options={chartOptions} />
             </div>
           </CardContent>
         </Card>
 
-        
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center">
@@ -355,27 +343,18 @@ export const Analytics = ({ onNavigate }) => {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="chart-container">
+            <div className="chart-container" style={{ height: 320 }}>
               {categoryData.length > 0 ? (
-                <Pie data={pieChartData} options={{ 
-                  responsive: true, 
+                <Pie data={pieChartData} options={{
+                  responsive: true,
                   maintainAspectRatio: false,
                   plugins: {
-                    legend: {
-                      position: 'bottom',
-                    },
+                    legend: { position: 'bottom' },
                     tooltip: {
                       callbacks: {
-                        label: (context) => {
-                          const value = new Intl.NumberFormat('en-IN', {
-                            style: 'currency',
-                            currency: 'INR',
-                            minimumFractionDigits: 0,
-                          }).format(context.parsed);
-                          return `${context.label}: ${value}`;
-                        },
-                      },
-                    },
+                        label: (context) => `${context.label}: ${formatCurrencyLocal(context.parsed)}`
+                      }
+                    }
                   }
                 }} />
               ) : (
@@ -389,7 +368,6 @@ export const Analytics = ({ onNavigate }) => {
         </Card>
       </div>
 
-      
       <Card>
         <CardHeader>
           <CardTitle>Detailed Breakdown</CardTitle>
@@ -408,24 +386,16 @@ export const Analytics = ({ onNavigate }) => {
               <tbody>
                 {categoryData.map((category, index) => {
                   const percentage = currentData.expenses > 0 ? (category.amount / currentData.expenses * 100) : 0;
-                  const transactionCount = currentData.transactions.filter(t => 
+                  const transactionCount = currentData.transactions.filter(t =>
                     t.type === 'expense' && t.category === category.category
                   ).length;
 
                   return (
                     <tr key={index}>
-                      <td className="text-sm font-medium">
-                        {category.category}
-                      </td>
-                      <td className="text-sm" style={{ color: 'var(--secondary-color)' }}>
-                        {transactionCount}
-                      </td>
-                      <td className="text-sm font-medium">
-                        {formatCurrency(category.amount)}
-                      </td>
-                      <td className="text-sm" style={{ color: 'var(--secondary-color)' }}>
-                        {percentage.toFixed(1)}%
-                      </td>
+                      <td className="text-sm font-medium">{category.category}</td>
+                      <td className="text-sm" style={{ color: 'var(--secondary-color)' }}>{transactionCount}</td>
+                      <td className="text-sm font-medium">{formatCurrencyLocal(category.amount)}</td>
+                      <td className="text-sm" style={{ color: 'var(--secondary-color)' }}>{percentage.toFixed(1)}%</td>
                     </tr>
                   );
                 })}
@@ -443,3 +413,5 @@ export const Analytics = ({ onNavigate }) => {
     </div>
   );
 };
+
+export default Analytics;

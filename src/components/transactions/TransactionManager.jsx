@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import './TransactionManager.css';
 import { useAuth } from '../../context/AuthContext';
-import { StorageService } from '../../utils/storage';
 import { formatCurrency } from '../../utils/calculations';
 import { Card, CardHeader, CardContent, CardTitle } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -17,6 +16,33 @@ import {
   Calendar,
   DollarSign
 } from 'lucide-react';
+import { createTransaction, getTransactions } from '../../api/transactions';
+
+// CATEGORY → backend ID mapping
+const CATEGORY_MAP = {
+  investment: {
+    "Equipment": 1,
+    "Technology": 2,
+    "Marketing": 3,
+    "Training": 4,
+    "Research": 5
+  },
+  expense: {
+    "Office Supplies": 6,
+    "Utilities": 7,
+    "Travel": 8,
+    "Meals": 9,
+    "Software": 10,
+    "Services": 11
+  },
+  sale: {
+    "Product Sales": 12,
+    "Service Revenue": 13,
+    "Consulting": 14,
+    "Licensing": 15,
+    "Other Revenue": 16
+  }
+};
 
 export const TransactionManager = ({ onNavigate }) => {
   const { user } = useAuth();
@@ -25,7 +51,7 @@ export const TransactionManager = ({ onNavigate }) => {
   const [showForm, setShowForm] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('all');
-  
+
   const [formData, setFormData] = useState({
     type: 'expense',
     amount: '',
@@ -34,98 +60,112 @@ export const TransactionManager = ({ onNavigate }) => {
     date: new Date().toISOString().split('T')[0]
   });
 
-  useEffect(() => {
-    if (user) {
-      setTransactions(StorageService.getTransactions(user.id));
-    }
-  }, [user]);
-
-  useEffect(() => {
-    setFormData(prev => ({ ...prev, type: activeTab }));
-  }, [activeTab]);
-
   const categories = {
     investment: ['Equipment', 'Technology', 'Marketing', 'Training', 'Research'],
     expense: ['Office Supplies', 'Utilities', 'Travel', 'Meals', 'Software', 'Services'],
     sale: ['Product Sales', 'Service Revenue', 'Consulting', 'Licensing', 'Other Revenue']
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (user && formData.amount && formData.description) {
-      const newTransaction = {
-        id: Date.now().toString(),
-        type: formData.type,
-        amount: Number(formData.amount),
-        description: formData.description,
-        category: formData.category || categories[formData.type][0],
-        date: formData.date,
-        userId: user.id
-      };
+  // Load transactions from backend
+  useEffect(() => {
+    if (user) {
+      loadTransactions();
+    }
+  }, [user]);
 
-      StorageService.addTransaction(newTransaction);
-      setTransactions(prev => [newTransaction, ...prev]);
-      setFormData({
-        type: activeTab,
-        amount: '',
-        description: '',
-        category: '',
-        date: new Date().toISOString().split('T')[0]
-      });
-      setShowForm(false);
+  const loadTransactions = async () => {
+    try {
+      const data = await getTransactions();
+      setTransactions(data);
+    } catch (err) {
+      console.error("Failed to load transactions:", err);
     }
   };
 
-  const filteredTransactions = transactions.filter(transaction => {
-    const matchesSearch = transaction.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         transaction.category.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = filterCategory === 'all' || transaction.category === filterCategory;
-    const matchesType = transaction.type === activeTab;
-    
-    return matchesSearch && matchesCategory && matchesType;
+  useEffect(() => {
+    setFormData(prev => ({ ...prev, type: activeTab }));
+  }, [activeTab]);
+
+
+  // Backend submission
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    const categoryId = CATEGORY_MAP[formData.type][formData.category];
+    if (!categoryId) {
+      alert("Invalid category selected.");
+      return;
+    }
+
+    const amountNum = Number(formData.amount);
+    if (isNaN(amountNum) || amountNum <= 0) {
+      alert("Enter a valid amount");
+      return;
+    }
+
+    try {
+      await createTransaction({
+        amount: amountNum,
+        note: formData.description,
+        category_id: categoryId,
+        account_id: 1,   // default for now (you can extend later)
+        date: formData.date
+      });
+
+      await loadTransactions();
+      setShowForm(false);
+
+      setFormData({
+        type: activeTab,
+        amount: "",
+        description: "",
+        category: "",
+        date: new Date().toISOString().split("T")[0]
+      });
+
+    } catch (err) {
+      console.error(err);
+      alert("Failed to create transaction");
+    }
+  };
+
+
+  const filteredTransactions = transactions.filter(t => {
+    const matchesType = t.category.type === activeTab;
+    const matchesCategory = filterCategory === 'all' || t.category.name === filterCategory;
+    const matchesSearch =
+      t.note?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      t.category.name.toLowerCase().includes(searchTerm.toLowerCase());
+
+    return matchesType && matchesCategory && matchesSearch;
   });
 
-  const todayTransactions = transactions.filter(t => 
-    t.type === activeTab && 
+  const todayTransactions = filteredTransactions.filter(t =>
     new Date(t.date).toDateString() === new Date().toDateString()
   );
 
   const todayTotal = todayTransactions.reduce((sum, t) => sum + t.amount, 0);
 
   const tabs = [
-    { 
-      id: 'investment', 
-      label: 'Investments', 
-      icon: Target,
-      color: 'blue'
-    },
-    { 
-      id: 'expense', 
-      label: 'Expenses', 
-      icon: TrendingDown,
-      color: 'red'
-    },
-    { 
-      id: 'sale', 
-      label: 'Sales', 
-      icon: TrendingUp,
-      color: 'green'
-    }
+    { id: 'investment', label: 'Investments', icon: Target, color: 'blue' },
+    { id: 'expense', label: 'Expenses', icon: TrendingDown, color: 'red' },
+    { id: 'sale', label: 'Sales', icon: TrendingUp, color: 'green' }
   ];
 
   const currentTab = tabs.find(tab => tab.id === activeTab);
 
   return (
     <div className="space-y-8">
+      
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold">Daily Finance Tracking</h1>
         <Button onClick={() => setShowForm(true)}>
           <Plus style={{ width: '1rem', height: '1rem', marginRight: '0.5rem' }} />
-          Add {activeTab === 'investment' ? 'Investment' : activeTab === 'expense' ? 'Expense' : 'Sale'}
+          Add {currentTab.label.slice(0, -1)}
         </Button>
       </div>
 
-      {/* Today's Summary */}
+      {/* Summary */}
       <Card>
         <div className="summary-card">
           <div className="summary-card-content">
@@ -146,7 +186,7 @@ export const TransactionManager = ({ onNavigate }) => {
           {tabs.map(tab => {
             const Icon = tab.icon;
             return (
-              <button
+              <button 
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`tab-button ${activeTab === tab.id ? 'active' : ''}`}
@@ -159,18 +199,10 @@ export const TransactionManager = ({ onNavigate }) => {
         </nav>
       </div>
 
-      {/* Search and Filter */}
+      {/* Search & Filter */}
       <div className="flex flex-col sm:flex-row gap-4">
         <div className="relative" style={{ flex: 1 }}>
-          <Search style={{ 
-            width: '1.25rem', 
-            height: '1.25rem', 
-            position: 'absolute', 
-            left: '0.75rem', 
-            top: '50%', 
-            transform: 'translateY(-50%)', 
-            color: 'var(--secondary-color)' 
-          }} />
+          <Search className="search-icon" />
           <Input
             placeholder="Search transactions..."
             value={searchTerm}
@@ -178,40 +210,43 @@ export const TransactionManager = ({ onNavigate }) => {
             style={{ paddingLeft: '2.5rem' }}
           />
         </div>
+
         <Select
           value={filterCategory}
           onChange={(e) => setFilterCategory(e.target.value)}
           options={[
             { value: 'all', label: 'All Categories' },
-            ...categories[activeTab].map(cat => ({ value: cat, label: cat }))
+            ...categories[activeTab].map(c => ({ value: c, label: c }))
           ]}
           className="sm:w-48"
         />
       </div>
 
-      {/* Transaction Form Modal */}
+      {/* Modal Form */}
       {showForm && (
         <div className="modal-overlay">
           <Card className="modal-content">
             <CardHeader>
-              <CardTitle>Add New {activeTab === 'investment' ? 'Investment' : activeTab === 'expense' ? 'Expense' : 'Sale'}</CardTitle>
+              <CardTitle>
+                Add New {currentTab.label.slice(0, -1)}
+              </CardTitle>
             </CardHeader>
+
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-4">
+
                 <Input
                   label="Amount"
                   type="number"
                   value={formData.amount}
                   onChange={(e) => setFormData(prev => ({ ...prev, amount: e.target.value }))}
-                  placeholder="0.00"
                   required
                 />
-                
+
                 <Input
                   label="Description"
                   value={formData.description}
                   onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
-                  placeholder="Enter description"
                   required
                 />
 
@@ -219,7 +254,7 @@ export const TransactionManager = ({ onNavigate }) => {
                   label="Category"
                   value={formData.category}
                   onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
-                  options={categories[activeTab].map(cat => ({ value: cat, label: cat }))}
+                  options={categories[activeTab].map(c => ({ value: c, label: c }))}
                   required
                 />
 
@@ -233,12 +268,12 @@ export const TransactionManager = ({ onNavigate }) => {
 
                 <div className="flex space-x-4" style={{ paddingTop: '1rem' }}>
                   <Button type="submit" style={{ flex: 1 }}>
-                    <DollarSign style={{ width: '1rem', height: '1rem', marginRight: '0.5rem' }} />
+                    <DollarSign className="mr-2" />
                     Add Transaction
                   </Button>
                   <Button 
-                    type="button" 
-                    variant="outline" 
+                    type="button"
+                    variant="outline"
                     onClick={() => setShowForm(false)}
                     style={{ flex: 1 }}
                   >
@@ -251,60 +286,67 @@ export const TransactionManager = ({ onNavigate }) => {
         </div>
       )}
 
-      {/* Transactions List */}
+      {/* History */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center">
-            <currentTab.icon style={{ width: '1.25rem', height: '1.25rem', marginRight: '0.5rem', color: `var(--${currentTab.color === 'blue' ? 'primary' : currentTab.color === 'green' ? 'success' : 'error'}-color)` }} />
+          <CardTitle>
+            <currentTab.icon className="mr-2" />
             {currentTab.label} History
           </CardTitle>
         </CardHeader>
+
         <CardContent style={{ padding: 0 }}>
           {filteredTransactions.length > 0 ? (
-            <div style={{ borderTop: '1px solid var(--border-color)' }}>
-              {filteredTransactions.map(transaction => (
-                <div key={transaction.id} style={{ padding: '1.5rem', borderBottom: '1px solid var(--border-color)' }} className="hover:bg-gray-50">
-                  <div className="flex items-center justify-between">
-                    <div style={{ flex: 1 }}>
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-medium">
-                          {transaction.description}
-                        </h3>
-                        <p className="text-lg font-semibold" style={{ color: `var(--${currentTab.color === 'blue' ? 'primary' : currentTab.color === 'green' ? 'success' : 'error'}-color)` }}>
-                          {formatCurrency(transaction.amount)}
-                        </p>
-                      </div>
-                      <div className="mt-1 flex items-center space-x-4 text-sm" style={{ color: 'var(--secondary-color)' }}>
-                        <span className="flex items-center">
-                          <Filter style={{ width: '1rem', height: '1rem', marginRight: '0.25rem' }} />
-                          {transaction.category}
-                        </span>
-                        <span className="flex items-center">
-                          <Calendar style={{ width: '1rem', height: '1rem', marginRight: '0.25rem' }} />
-                          {new Date(transaction.date).toLocaleDateString()}
-                        </span>
-                      </div>
+
+            <div>
+              {filteredTransactions.map(t => (
+                <div key={t.id} className="transaction-row">
+                  
+                  <div style={{ flex: 1 }}>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-medium">{t.note}</h3>
+                      <p className="text-lg font-semibold">
+                        {formatCurrency(t.amount)}
+                      </p>
                     </div>
+
+                    <div className="transaction-meta">
+                      <span className="flex items-center">
+                        <Filter className="meta-icon" />
+                        {t.category.name}
+                      </span>
+
+                      <span className="flex items-center">
+                        <Calendar className="meta-icon" />
+                        {new Date(t.date).toLocaleDateString()}
+                      </span>
+                    </div>
+
                   </div>
+
                 </div>
               ))}
             </div>
+
           ) : (
             <div className="empty-state">
               <currentTab.icon className="empty-state-icon" />
-              <p className="empty-state-text">No {activeTab}s recorded yet</p>
+              <p className="empty-state-text">
+                No {currentTab.label.toLowerCase()} recorded yet
+              </p>
               <Button 
                 onClick={() => setShowForm(true)}
-                variant="outline" 
+                variant="outline"
                 style={{ marginTop: '1rem' }}
               >
-                <Plus style={{ width: '1rem', height: '1rem', marginRight: '0.5rem' }} />
-                Add First {activeTab === 'investment' ? 'Investment' : activeTab === 'expense' ? 'Expense' : 'Sale'}
+                <Plus />
+                Add First {currentTab.label.slice(0, -1)}
               </Button>
             </div>
           )}
         </CardContent>
       </Card>
+
     </div>
   );
 };
